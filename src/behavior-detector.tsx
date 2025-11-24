@@ -37,6 +37,9 @@ interface BehaviorData {
   lastActivityTime: number;
   elementFocusChanges: number[];
   inputPatterns: InputPattern[];
+  textLength: number; // NEW
+  lastTextLength: number; // NEW
+  suddenJumps: number; // NEW
 }
 
 interface ThreatLevel {
@@ -57,6 +60,7 @@ const BehaviorDetector: React.FC = () => {
   });
 
   const [showMetrics, setShowMetrics] = useState<boolean>(false);
+  const [submitted, setSubmitted] = useState<boolean>(false);
 
   const behaviorData = useRef<BehaviorData>({
     keyTimestamps: [],
@@ -69,6 +73,9 @@ const BehaviorDetector: React.FC = () => {
     lastActivityTime: Date.now(),
     elementFocusChanges: [],
     inputPatterns: [],
+    textLength: 0, // NEW
+    lastTextLength: 0, // NEW
+    suddenJumps: 0, // NEW
   });
 
   // Core detection logic
@@ -76,6 +83,24 @@ const BehaviorDetector: React.FC = () => {
     const data = behaviorData.current;
     let score = 0;
     const newAlerts: Alert[] = [];
+
+    // 0. CRITICAL: Detect text appearing without keystrokes (BrowserOS signature)
+    if (data.textLength > 50 && data.keyTimestamps.length === 0) {
+      score += 100;
+      newAlerts.push({
+        type: "critical",
+        msg: "TEXT APPEARED WITHOUT KEYSTROKES - Definitive automation detected!",
+      });
+    }
+
+    // Detect sudden large text jumps with minimal keystrokes
+    if (data.suddenJumps > 0) {
+      score += 50;
+      newAlerts.push({
+        type: "critical",
+        msg: `${data.suddenJumps} sudden text jump(s) detected - AI typing simulation`,
+      });
+    }
 
     // 1. Typing Speed Analysis
     if (data.typingSpeeds.length > 10) {
@@ -87,8 +112,16 @@ const BehaviorDetector: React.FC = () => {
           0
         ) / data.typingSpeeds.length;
 
+      // 0ms typing speed is instant giveaway - NEW CHECK
+      if (avgSpeed === 0 || avgSpeed < 5) {
+        score += 100;
+        newAlerts.push({
+          type: "critical",
+          msg: "0ms typing speed - AUTOMATED INPUT CONFIRMED",
+        });
+      }
       // Extremely consistent typing (low variance) suggests automation
-      if (variance < 10 && avgSpeed < 50) {
+      else if (variance < 10 && avgSpeed < 50) {
         score += 30;
         newAlerts.push({
           type: "high",
@@ -96,7 +129,6 @@ const BehaviorDetector: React.FC = () => {
         });
       }
 
-      // Superhuman typing speed (< 20ms between keys consistently)
       if (avgSpeed < 30 && data.typingSpeeds.length > 20) {
         score += 40;
         newAlerts.push({
@@ -283,6 +315,12 @@ const BehaviorDetector: React.FC = () => {
 
   const threat = getThreatLevel();
 
+  const handleSubmit = () => {
+    setSubmitted(true);
+    console.log("Submit");
+    console.log(code);
+  };
+
   return (
     <div className="min-h-screen bg-gray-50 p-6">
       <div className="max-w-6xl mx-auto space-y-6">
@@ -347,7 +385,9 @@ const BehaviorDetector: React.FC = () => {
 
         {/* Metrics Dashboard */}
         <button
-          onClick={() => setShowMetrics(!showMetrics)}
+          onClick={() => {
+            submitted && setShowMetrics(!showMetrics);
+          }}
           className="bg-blue-500 text-white px-4 py-2 rounded-md"
         >
           Show Metrics
@@ -393,7 +433,7 @@ const BehaviorDetector: React.FC = () => {
         )}
 
         {/* Alerts */}
-        {alerts.length > 0 && (
+        {showMetrics && alerts.length > 0 && (
           <div className="bg-white rounded-lg shadow-md p-6">
             <h3 className="text-lg font-semibold mb-4 flex items-center">
               <AlertTriangle className="w-5 h-5 mr-2 text-red-500" />
@@ -424,8 +464,25 @@ const BehaviorDetector: React.FC = () => {
             Test Area - Start Typing Code
           </h3>
           <textarea
+            id="code-textarea"
             value={code}
-            onChange={(e) => setCode(e.target.value)}
+            onChange={(e) => {
+              const newValue = e.target.value;
+              const data = behaviorData.current;
+
+              // Track text length changes
+              const lengthDiff = newValue.length - data.lastTextLength;
+
+              // Detect sudden jumps (>10 chars added with <3 keystrokes)
+              if (lengthDiff > 10 && data.keyTimestamps.length < 3) {
+                data.suddenJumps++;
+              }
+
+              data.textLength = newValue.length;
+              data.lastTextLength = newValue.length;
+
+              setCode(newValue);
+            }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             onMouseMove={handleMouseMove}
@@ -438,6 +495,14 @@ const BehaviorDetector: React.FC = () => {
               automation tools
             </p>
           )}
+          <div className="flex justify-end">
+            <button
+              onClick={handleSubmit}
+              className="mt-4 bg-blue-500 text-white px-4 py-2 rounded-md"
+            >
+              Submit
+            </button>
+          </div>
         </div>
 
         {/* Implementation Guide */}
